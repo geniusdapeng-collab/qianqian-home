@@ -1,0 +1,10 @@
+.DS_Store
+.env*
+node_modules/
+dist/
+private/
+*.mp3
+*.m4a
+*.wav
+*.log
+test-results/
