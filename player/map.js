@@ -54,10 +54,6 @@ for (const [id, d] of [
 function spaceLabels() {
   const chosen = model.querySelector('.pin.current .tag'),
     pop = model.querySelector('.ping');
-  if (pop && (stage().room !== 'cinema' || !meta.demo)) {
-    const y = rooms[stage().room].anchor[1];
-    pop.style.top = (y + Math.max(62, 40500 / Math.max(1, model.clientWidth))) / 10.24 + '%';
-  }
   const occupied = [chosen, pop].filter(Boolean).map((n) => n.getBoundingClientRect());
   const changes = [...model.querySelectorAll('.pin')].map((el) => {
     const r = el.firstElementChild.getBoundingClientRect();
@@ -281,13 +277,14 @@ function animateStep(seed = false, snap = false) {
     model.getBoundingClientRect();
     $('effects').classList.remove('instant');
   }
-  paint(S.step);
+  if (!snap) paint(S.step);
   const step = stage(),
     id = step.room;
   model.classList.toggle('theater', meta.demo && current().theme === 1);
   model.querySelectorAll('.pin').forEach((node) => {
     const on = node.dataset.room === id,
       room = rooms[node.dataset.room];
+    if (!on && !node.classList.contains('current')) return;
     node.classList.toggle('current', on);
     node.firstElementChild.innerHTML = (on ? icon(step.icon, 16) : '') + escapeHTML(room.name);
   });
@@ -304,7 +301,9 @@ function animateStep(seed = false, snap = false) {
     if (fx.cur != null) badges.push(['curtain', fx.cur ? '开度 ' + fx.cur + '%' : '已合帘']);
     const pop = document.createElement('div');
     pop.className = 'ping';
-    pop.style.cssText = at(clamp(x, 200, 1330), y + Math.max(62, 44000 / model.clientWidth));
+    // 1536 × 1024 的户型中向下偏移 62 个图面单位，小屏至少留出 26.37 像素。
+    pop.style.cssText = at(clamp(x, 200, 1330), y);
+    pop.style.top = 'calc(' + y / 10.24 + '% + max(' + 62 / 10.24 + '%, 26.37px))';
     if (meta.demo && id === 'cinema') pop.style.cssText = at(493, 345);
     if (meta.demo && id === 'garden') pop.style.left = 'max(11%, min(112px, 17%))';
     pop.innerHTML =

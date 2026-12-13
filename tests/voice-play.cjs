@@ -147,8 +147,15 @@ function observe() {
     state.endedAt = performance.now();
   });
   const intro = document.querySelector('#intro');
+  let openingRoomLabel, openingStepIcon;
   function checkPanel() {
     if (!S.playing || !track().src || !S.voice || state.cues.some((v) => v.cue === S.cue)) return;
+    if (S.cue === 0) {
+      openingRoomLabel = document.querySelector('.pin .tag')?.firstChild;
+      openingStepIcon = document.querySelector('#timeline .node svg');
+    }
+    if (S.cue === 1 && (!openingRoomLabel?.isConnected || !openingStepIcon?.isConnected))
+      fail('过渡句重复绘制房间标签或时间轴');
     const active = document.querySelector('#timeline .stop[aria-current=true]');
     const room = document.querySelector('.pin.current');
     state.cues.push({
@@ -212,6 +219,12 @@ function observe() {
 function validate(i, result) {
   const [, name, route] = order[i],
     expected = cues[i];
+  // 即使整轨用时异常，也保留每一段实际测得的偏移量。
+  for (const cue of result.cues) {
+    cue.expected = expected.times[cue.cue];
+    cue.positionDeltaMs = Math.round((cue.position - cue.expected) * 1000);
+    cue.uiDeltaMs = Math.round((cue.time - cue.expected) * 1000);
+  }
   const rooms = route.split(' ');
   assert.equal(result.scene, name);
   assert.deepEqual(
@@ -242,9 +255,6 @@ function validate(i, result) {
     const step = Math.max(-1, j - 2),
       key = name + ' 第 ' + (j + 1) + ' 段';
     const target = result.steps[step];
-    cue.expected = expected.times[j];
-    cue.positionDeltaMs = Math.round((cue.position - cue.expected) * 1000);
-    cue.uiDeltaMs = Math.round((cue.time - cue.expected) * 1000);
     assert.equal(cue.cue, j, key);
     assert.ok(cue.visible && cue.subtitle === expected.lines[j], key + ' 字幕');
     assert.equal(cue.step, step, key);

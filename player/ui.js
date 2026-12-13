@@ -78,7 +78,23 @@ function drawCopy() {
 function progress() {
   $('seek').value = S.time;
   $('seek').style.setProperty('--pct', (S.time * 100) / duration + '%');
-  $('elapsed').textContent = clock(S.time);
+  const seconds = clock(S.time);
+  if ($('elapsed').textContent !== seconds) $('elapsed').textContent = seconds;
+}
+function drawCaption() {
+  const end = S.time >= duration;
+  $('status').textContent = end
+    ? '已完成'
+    : !S.playing
+      ? S.started
+        ? '已暂停'
+        : '待播放'
+      : S.step < 0
+        ? S.cue === 0
+          ? '场景介绍'
+          : '即将演示'
+        : '演示中';
+  $('intro').textContent = S.started && !end ? track().lines[S.cue] : current().intro;
 }
 function drawPanel() {
   const end = S.time >= duration;
@@ -89,42 +105,33 @@ function drawPanel() {
     S.playing ? '暂停演示' : end ? '再次播放' : S.started ? '继续演示' : '播放演示',
     20,
   );
+  drawCaption();
   const early = S.step < 0;
-  $('status').textContent = end
-    ? '已完成'
-    : !S.playing
-      ? S.started
-        ? '已暂停'
-        : '待播放'
-      : early
-        ? S.cue === 0
-          ? '场景介绍'
-          : '即将演示'
-        : '演示中';
-  $('intro').textContent = S.started && !end ? track().lines[S.cue] : current().intro;
   $('skip').hidden = !(early && S.started);
   $('index').hidden = !$('skip').hidden;
   $('index').innerHTML = '<b>' + fmt(S.step + 1) + '</b> / ' + fmt(current().steps.length);
-  $('timeline')
-    .querySelectorAll('.stop')
-    .forEach((b, i) => {
-      const done = i < S.step || end,
-        s = current().steps[i],
-        r = rooms[s.room];
-      b.setAttribute('aria-current', i === S.step);
-      b.classList.toggle('done', done);
-      if (i === S.step) {
-        const list = $('timeline'),
-          d = b.offsetTop - list.offsetTop;
-        if (d < list.scrollTop || d + b.offsetHeight > list.scrollTop + list.clientHeight) list.scrollTop = d;
-      }
-      b.querySelector('.node').innerHTML = icon(done ? 'check' : s.icon, 18);
-      b.querySelector('strong').innerHTML =
-        escapeHTML(r.name) +
-        (current().steps.some((x) => rooms[x.room].floor !== r.floor) ? ' · ' + r.floor + 'F' : '') +
-        (i === S.step && !end ? waves : '');
-      $('breakdown').children[i].classList.toggle('active', i === S.step);
-    });
+  const list = $('timeline');
+  const stops = list.querySelectorAll('.stop');
+  stops.forEach((b, i) => {
+    const done = i < S.step || end,
+      active = i === S.step;
+    if (b.getAttribute('aria-current') === String(active) && b.classList.contains('done') === done) return;
+    const s = current().steps[i],
+      r = rooms[s.room];
+    b.setAttribute('aria-current', active);
+    b.classList.toggle('done', done);
+    b.querySelector('.node').innerHTML = icon(done ? 'check' : s.icon, 18);
+    b.querySelector('strong').innerHTML =
+      escapeHTML(r.name) +
+      (current().steps.some((x) => rooms[x.room].floor !== r.floor) ? ' · ' + r.floor + 'F' : '') +
+      (active && !end ? waves : '');
+    $('breakdown').children[i].classList.toggle('active', active);
+  });
+  const active = stops[S.step];
+  if (active) {
+    const d = active.offsetTop - list.offsetTop;
+    if (d < list.scrollTop || d + active.offsetHeight > list.scrollTop + list.clientHeight) list.scrollTop = d;
+  }
   progress();
   try {
     syncMusic();
@@ -191,10 +198,17 @@ function showAt(t, snap = false) {
   if (idx !== previous || snap) {
     S.cue = idx;
     S.step = Math.max(-1, idx - 2);
+    // 开场到过渡句的房间状态相同。正常播放只换字幕，拖动和跳转仍完整恢复画面。
+    if (!snap && previous === 0 && idx === 1) {
+      drawCaption();
+      progress();
+      return;
+    }
     if (zoom.level !== 1) resetView();
     const changed = floorTo(rooms[current().steps[Math.max(0, S.step)].room].floor);
     animateStep(changed, !S.started || snap || S.step < 0);
     drawPanel();
+    return;
   }
   progress();
 }
@@ -277,7 +291,6 @@ function jump(t) {
   }
   if (!fallback) narrator.currentTime = clamp(t, 0, duration);
   showAt(t, true);
-  drawPanel();
   last = performance.now();
 }
 $('skip').onclick = () => jump(track().times[2]);
