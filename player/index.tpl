@@ -79,7 +79,7 @@
      <input type="range" id="seek" min="0" max="1" step="0.001" value="0" aria-label="场景进度">
      <time id="elapsed">00:00</time><span class="length"> / 00:00</span>
     </div>
-    <div class="subhead"><h2>空间联动</h2><button id="spoken" hidden>听完整讲解</button><button id="skip" hidden>跳过介绍 ›</button><span id="index"></span></div>
+    <div class="subhead"><h2>空间联动</h2><button id="skip" hidden>跳过介绍 ›</button><span id="index"></span></div>
     <div id="timeline"></div>
     <button class="summary" id="sceneList"></button>
    </aside>

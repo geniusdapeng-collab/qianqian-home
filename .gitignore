@@ -4,6 +4,17 @@ node_modules/
 dist/
 private/
 *.mp3
+!/assets/narration/home.mp3
+!/assets/narration/film.mp3
+!/assets/narration/meal.mp3
+!/assets/narration/welcome.mp3
+!/assets/narration/festival.mp3
+!/assets/narration/sleep.mp3
+!/assets/narration/morning.mp3
+!/assets/narration/away.mp3
+!/assets/narration/birthday.mp3
+!/assets/narration/guest.mp3
+!/assets/narration/late.mp3
 *.m4a
 *.wav
 *.log

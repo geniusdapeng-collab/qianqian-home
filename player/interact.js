@@ -41,8 +41,6 @@ function renderCards() {
   if (tile)
     cards.scrollLeft = tile.offsetLeft - cards.offsetLeft - cards.clientWidth / 2 + tile.clientWidth / 2;
   saveButton.disabled = S.scene !== liveIndex || current().kept;
-  const spoken = matchNarration(current(), rooms, edition.express);
-  $('spoken').hidden = !spoken || !!track().src;
   if (meta.studio) parent.postMessage({ kind: 'focus', index: S.scene }, '*');
 }
 function attempt(input) {
@@ -59,20 +57,17 @@ function attempt(input) {
   scene.custom = true;
   scene.theme = themeFor(scene);
   scenes[liveIndex] = scene;
-  narrations[liveIndex] = captions(scene);
+  narrations[liveIndex] = matchNarration(scene, rooms, edition.express) || captions(scene);
   start(liveIndex);
   if (meta.studio) parent.postMessage({ kind: 'draft', scene }, '*');
-  $('hint').textContent = scene.silent
-    ? '本场静音'
-    : '已编排 ' + scene.steps.length + ' 步 · 点击房间可查看设备';
+  $('hint').textContent = track().src
+    ? scene.silent
+      ? '旁白讲解 · 无配乐'
+      : '旁白讲解 · 可跳过介绍'
+    : scene.silent
+      ? '同步字幕 · 无配乐'
+      : '已编排 ' + scene.steps.length + ' 步 · 同步字幕';
 }
-$('spoken').onclick = () => {
-  const selected = matchNarration(current(), rooms, edition.express);
-  if (!selected) return;
-  narrations[S.scene] = selected;
-  S.voice = true;
-  start(S.scene);
-};
 $('prompt').onsubmit = (e) => {
   e.preventDefault();
   attempt($('wish').value.trim());

@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { builtinVoices } from '../scripts/builtin-voice.mjs';
 import { build } from '../scripts/build.mjs';
 import { compileIntent } from '../src/intent.mjs';
 import { baseRooms, baseScenes } from '../src/catalog.mjs';
@@ -53,9 +54,13 @@ test('无文件、非音乐、音效、体积边界与伪音频不能进入候�
   });
 });
 
-test('开源版没有私有音轨且保留完整字幕，构建结果可复现', () => {
+test('公开构建仅打包 11 条内置录音且保留完整字幕，构建结果可复现', () => {
   const output = build(false, false);
-  assert.doesNotMatch(output, /data:audio\/|blob:http|@@(?:css|app)@@/);
+  assert.doesNotMatch(output, /blob:http|@@(?:css|app)@@/);
+  const pack = JSON.parse(output.match(/^const PACK=(.+);$/m)[1]);
+  assert.equal(pack.localTracks.length + pack.localExpress.length, 0);
+  assert.ok(JSON.stringify(pack.tracks) === JSON.stringify(builtinVoices()));
+  assert.ok(JSON.stringify(pack.express) === JSON.stringify(builtinVoices(true)));
   assert.equal(output, build(false, false));
   for (const part of ['voice', 'express']) {
     const captions = JSON.parse(readFileSync(new URL('../player/' + part + '.json', import.meta.url)));

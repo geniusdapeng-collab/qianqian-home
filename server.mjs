@@ -1,6 +1,7 @@
 import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { build } from './scripts/build.mjs';
+import { narrate, narrationBodyLimit, NarrationError } from './scripts/narrate.mjs';
 
 class Issue extends Error {
   constructor(status, message) {
@@ -14,19 +15,24 @@ const invalid = () => {
 const upstream = () => {
   throw new Issue(502, '模型返回异常，请核对服务、权限与返回格式，可继续本地生成');
 };
-async function readBody(req) {
-  if (!/^application\/json(?:;|$)/i.test(req.headers['content-type'] || '')) invalid();
+async function readBody(req, voice = false) {
+  const malformed = () => {
+    if (voice) throw new Issue(400, '请以 JSON 格式提交讲稿和声音参数');
+    invalid();
+  };
+  if (!/^application\/json(?:;|$)/i.test(req.headers['content-type'] || '')) malformed();
   let n = 0;
   const chunks = [];
   for await (const buf of req) {
     n += buf.length;
-    if (n > 3500000) throw new Issue(413, '请压缩图片后重试');
+    if (n > (voice ? narrationBodyLimit : 3500000))
+      throw new Issue(413, voice ? '讲稿请求不能超过 16 KiB' : '请压缩图片后重试');
     chunks.push(buf);
   }
   try {
     return JSON.parse(Buffer.concat(chunks));
   } catch {
-    invalid();
+    malformed();
   }
 }
 function validPicture(b, type) {
@@ -177,9 +183,11 @@ export async function gateway(route, data, env, call = fetch) {
     upstream();
   }
 }
-export function serve(page, env = process.env, call = fetch) {
+export function serve(page, env = process.env, call = fetch, makeTrack = narrate) {
+  let recording = false;
   return createServer(async (req, res) => {
     const answer = (status, data, html = false) => {
+      if (res.destroyed) return;
       res.writeHead(status, {
         'Content-Type': html ? 'text/html; charset=utf-8' : 'application/json; charset=utf-8',
         'Cache-Control': 'no-store',
@@ -194,12 +202,28 @@ export function serve(page, env = process.env, call = fetch) {
       if (req.headers.host !== host) throw new Issue(403, '仅允许本机访问');
       if (req.method === 'GET' && req.url === '/') return answer(200, page, true);
       if (req.method === 'GET' && req.url === '/favicon.ico') return answer(204, {});
-      if (req.method !== 'POST' || !/^\/api\/(analyze|intent|render)$/.test(req.url))
+      if (req.method !== 'POST' || !/^\/api\/(analyze|intent|render|narrate)$/.test(req.url))
         throw new Issue(404, '此入口不可用');
       if (req.headers.origin !== 'http://' + host) throw new Issue(403, '来源不符');
+      if (req.url === '/api/narrate') {
+        const data = await readBody(req, true);
+        if (recording) throw new Issue(429, '已有场景正在配音，请稍后重试');
+        if (res.destroyed) return;
+        const controller = new AbortController();
+        const stop = () => controller.abort();
+        res.once('close', stop);
+        recording = true;
+        try {
+          return answer(200, await makeTrack(data, { signal: controller.signal }));
+        } finally {
+          res.off('close', stop);
+          recording = false;
+        }
+      }
       answer(200, await gateway(req.url.slice(5), await readBody(req), env, call));
     } catch (e) {
-      answer(e.status || 500, { error: e.status ? e.message : '服务异常，请使用本地方案' });
+      const known = e instanceof Issue || e instanceof NarrationError;
+      answer(known ? e.status : 500, { error: known ? e.message : '服务异常，请使用本地方案' });
     }
   });
 }

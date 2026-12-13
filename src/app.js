@@ -18,7 +18,8 @@ let undo = [],
   activeRoom = '',
   activeScene = 0,
   library = [],
-  previewAudio = null;
+  previewAudio = null,
+  releaseNarration = null;
 let sceneOnShow = 0;
 const toast = (t) => {
   clearTimeout(timer);
@@ -75,8 +76,17 @@ window.onbeforeunload = (e) => {
     e.returnValue = true;
   }
 };
-function snapshotEdit() {
-  undo.push(clone({ rooms: p.rooms, custom: p.custom, locks: p.locks }));
+function snapshotEdit(removedKey) {
+  const state = clone({ rooms: p.rooms, custom: p.custom, locks: p.locks });
+  // 撤销移除场景时只还原该场的配音，其他场次后续采用的录音不受影响。
+  if (removedKey) {
+    for (const name of ['voiceOverrides', 'voiceSettings']) {
+      if (!p[name]?.[removedKey]) continue;
+      (state.removed ??= []).push([name, removedKey, p[name][removedKey]]);
+      delete p[name][removedKey];
+    }
+  }
+  undo.push(state);
   if (undo.length > 15) undo.shift();
 }
 function activate(project) {
@@ -185,7 +195,7 @@ function addProject() {
 function projectManager() {
   modal(
     '本机项目',
-    '<p>项目仅保存在当前浏览器。本机备份含私人资料和图片，请与客户演示文件分开保管。</p><div class="projectlist">' +
+    '<p>项目仅保存在当前浏览器。本机备份含私人资料、定制配音和图片，请与客户演示文件分开保管。</p><div class="projectlist">' +
       projects
         .map(
           (t, i) =>
@@ -447,7 +457,7 @@ function profileView(api) {
   $('outline').onclick = () => go(2);
   $('quick').onclick = () => {
     sceneOnShow = 0;
-    go(4);
+    go(4, true);
   };
   root.querySelectorAll('[data-show]').forEach(
     (b) =>
@@ -735,7 +745,7 @@ function revise(scene) {
   personalize(p);
   changed('场景已保存，可继续局部调整');
 }
-function sceneView(notes) {
+function sceneView(notes, api) {
   if (!spacesReady(p)) {
     root.innerHTML = panel(
       '<h2>还缺房间位置</h2><p>请为每一层标出有效且互不重叠的房间。</p>' + next(2, '返回户型标定'),
@@ -773,7 +783,9 @@ function sceneView(notes) {
     ) +
     '<div class="split scenegrid">' +
     panel(
-      '<h2>逐步微调</h2><div class="tabs">' +
+      '<div class="actions"><h2>逐步微调</h2>' +
+        (scene ? btn('editVoice', '场景配音', '', 'volume') + btn('editMusic', '配乐', '', 'music') : '') +
+        '</div><div class="tabs">' +
         p.scenes
           .map(
             (s, i) =>
@@ -804,10 +816,12 @@ function sceneView(notes) {
           .join('') +
         '</select><div id="devices"></div>',
     ) +
-    '</div><div id="soundscape"></div>';
+    '</div><div id="narration"></div><div id="soundscape"></div>';
   $('undo').disabled = !undo.length;
   $('undo').onclick = () => {
-    Object.assign(p, undo.pop());
+    const { removed = [], ...previous } = undo.pop();
+    Object.assign(p, previous);
+    for (const [name, key, value] of removed) (p[name] ??= {})[key] = value;
     changed('已恢复上一步');
     go(3);
   };
@@ -902,7 +916,7 @@ function sceneView(notes) {
     );
     if ($('removeScene'))
       $('removeScene').onclick = () => {
-        snapshotEdit();
+        snapshotEdit(scene.key);
         p.custom = p.custom.filter((s) => s.key !== scene.key);
         changed('已移除，可撤销');
         activeScene = sceneOnShow = 0;
@@ -954,6 +968,11 @@ function sceneView(notes) {
     };
   }
   equipment();
+  if (scene) {
+    $('editVoice').onclick = () => $('narration').scrollIntoView({ block: 'start' });
+    $('editMusic').onclick = () => $('soundscape').scrollIntoView({ block: 'start' });
+    releaseNarration = mountNarration($('narration'), p, scene, api);
+  }
   audioPanel(scene);
 }
 function stopPreview() {
@@ -1061,6 +1080,7 @@ function audioPanel(scene) {
     options.forEach((item, i) => {
       $('hear' + i).onclick = async () => {
         stopPreview();
+        $('voicePreview')?.pause();
         const a = (previewAudio = new Audio(URL.createObjectURL(item.file)));
         a.volume = 0.3;
         try {
@@ -1143,6 +1163,14 @@ async function present(api, auto) {
     $('deliver').disabled = false;
     $('deliver').onclick = () => {
       frame.contentWindow.postMessage({ kind: 'pause' }, '*');
+      const custom = p.scenes.filter((s) => customNarration(s, p) || voiceTrack(s, p).privateVoice);
+      const extras = PACK.localExpress.filter(Boolean).length;
+      const customLabel = [
+        custom.length && custom.length + ' 个场景的定制配音',
+        extras && extras + ' 条门店试演配音',
+      ]
+        .filter(Boolean)
+        .join('、');
       modal(
         '导出前核对',
         '<p>将打包 ' +
@@ -1150,15 +1178,39 @@ async function present(api, auto) {
           ' 个场景和 ' +
           Object.keys(p.rooms).length +
           ' 个空间。请核对房间名称、图片与旁白使用许可。未保存的临时试演不进入文件。</p><p>不含档案、访谈、原始户型、风格原图、门店价目和本机曲库。客户可离线试演新场景。</p>' +
-          check('allowVoice', '我有外发许可，随文件附带匹配的旁白') +
+          check('allowVoice', '附带匹配的内置旁白，取消后仅保留字幕和配乐功能', true) +
+          (customLabel
+            ? check('allowCustom', '我有外发许可，允许带上' + customLabel + '和讲稿') +
+              '<p>未授权的场景使用内置讲解或动作字幕。请先检查录音、标签和讲稿中的个人信息。</p>'
+            : '') +
+          '<p id="voiceSummary" role="status"></p>' +
           '<div class="actions">' +
           btn('savePage', '下载单文件', 'dark') +
           '</div>',
       );
-      $('allowVoice').disabled = !PACK.tracks.some((x) => x.src);
+      function summary() {
+        const includeVoice = $('allowVoice').checked;
+        if ($('allowCustom')) {
+          $('allowCustom').disabled = !includeVoice;
+          if (!includeVoice) $('allowCustom').checked = false;
+        }
+        const count = includeVoice
+          ? p.scenes.filter((s) => voiceTrack(s, p, !!$('allowCustom')?.checked).src).length
+          : 0;
+        $('voiceSummary').textContent =
+          '本次导出 · ' +
+          count +
+          ' 场有旁白，' +
+          (p.scenes.length - count) +
+          ' 场仅字幕' +
+          (includeVoice ? '，另含 3 条按动作匹配的试演讲解。' : '。');
+      }
+      $('allowVoice').onchange = summary;
+      if ($('allowCustom')) $('allowCustom').onchange = summary;
+      summary();
       $('savePage').onclick = () => {
         try {
-          const html = customerPage(p, imgs, false, $('allowVoice').checked);
+          const html = customerPage(p, imgs, false, $('allowVoice').checked, !!$('allowCustom')?.checked);
           download(new Blob([html], { type: 'text/html;charset=utf-8' }), '千千智能家-生活提案.html');
           dialog.close();
           toast('已生成离线客户提案');
@@ -1176,9 +1228,15 @@ async function present(api, auto) {
 function go(n, auto = false) {
   if (!p) return;
   if (n === 4) {
+    if (section === 3 && p.scenes[activeScene]) {
+      sceneOnShow = activeScene;
+      auto = true;
+    }
     clearTimeout(timer);
     $('toast').textContent = '';
   }
+  releaseNarration?.();
+  releaseNarration = null;
   if (p.pendingAnalysis) {
     p.analysis = analyzeInterview(p.text, p.profile);
     delete p.profileDelta;
@@ -1213,7 +1271,7 @@ function go(n, auto = false) {
     if (n === 0) profileView(api);
     if (n === 1) interview();
     if (n === 2) spaceView(api);
-    if (n === 3) sceneView(notes);
+    if (n === 3) sceneView(notes, api);
     if (n === 4) present(api, auto);
     if (n === 5) {
       root.innerHTML =

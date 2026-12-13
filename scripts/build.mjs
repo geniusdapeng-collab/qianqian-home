@@ -2,6 +2,7 @@ import { readFileSync as read, writeFileSync, mkdirSync, existsSync } from 'node
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
+import { builtinVoices } from './builtin-voice.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const file = (name) => resolve(root, name);
@@ -21,11 +22,9 @@ function embed(name, expose) {
   return wrapper;
 }
 const expose = (str) => Object.fromEntries(str.split(' ').map((x) => [x, x]));
-function voices(local, express = false) {
-  const script = express ? 'express' : 'voice',
-    pack = express ? 'dynamic' : 'audio';
-  const defaults = JSON.parse(source('player/' + script + '.json'));
-  if (!local || !existsSync(file('private/' + pack + '.json'))) return defaults;
+// 仅把有差异的门店录音作为额外覆盖层。普通构建不探测私有目录。
+function overrides(local, pack, defaults) {
+  if (!local || !existsSync(file('private/' + pack + '.json'))) return [];
   const tracks = JSON.parse(source('private/' + pack + '.json'));
   if (!Array.isArray(tracks) || tracks.length !== defaults.length) throw Error('旁白场景数不匹配');
   return tracks.map(({ src, times, duration, lines }, i) => {
@@ -40,7 +39,14 @@ function voices(local, express = false) {
       times.some((t, j) => !Number.isFinite(t) || (j && t <= times[j - 1]))
     )
       throw Error('旁白与第 ' + (i + 1) + ' 场讲稿或时标不匹配');
-    return { src, times, duration, lines };
+    const original = defaults[i];
+    if (
+      src === original.src &&
+      duration === original.duration &&
+      JSON.stringify(times) === JSON.stringify(original.times)
+    )
+      return null;
+    return { src, times, duration, lines, privateVoice: true };
   });
 }
 export function build(local = false, online = false) {
@@ -67,14 +73,18 @@ export function build(local = false, online = false) {
   for (const n of ['icons', 'sound', 'ui', 'map', 'interact', 'data'])
     parts[n] = source('player/' + n + '.js');
   const frame = source('player/index.tpl').replace(/@@(\w+)@@/g, (s, k) => parts[k] ?? s);
+  const tracks = builtinVoices(),
+    express = builtinVoices(true);
   const bundle = [
     "'use strict';",
     'const PACK=' +
       json({
         online,
         frame,
-        tracks: voices(local),
-        express: local && existsSync(file('private/dynamic.json')) ? voices(true, true) : [],
+        tracks,
+        express,
+        localTracks: overrides(local, 'audio', tracks),
+        localExpress: overrides(local, 'dynamic', express),
         thumbs,
       }) +
       ';',
@@ -87,11 +97,13 @@ export function build(local = false, online = false) {
     source('player/icons.js'),
     source('player/match.js'),
     source('src/project.js'),
+    embed('voice-presets', expose('resolveNarrationPreset')),
+    source('src/voice.js'),
     source('src/app.js'),
   ].join('\n');
   new vm.Script(bundle, { filename: 'studio.js' });
-  const css = ['studio', 'space', 'quote'].map((n) => source('src/' + n + '.css')).join('\n');
-  return source('index.html')
+  const css = ['studio', 'space', 'quote', 'voice'].map((n) => source('src/' + n + '.css')).join('\n');
+  return source('src/studio.tpl')
     .replace('@@css@@', () => css)
     .replace('@@app@@', () => bundle.replace(/<\/script/gi, '<\\/script'));
 }

@@ -268,8 +268,107 @@ function editionData(p, studio) {
     meta: { demo: p.demo, studio, music: p.music && !limits.quiet, floors: p.profile.floors },
   };
 }
-function voiceTrack(s, p) {
-  const matched = matchNarration(s, p.rooms, PACK.express);
+// 仅绑定影响讲解的内容。修改报价或无关房间时无需重录。
+function narrationSignature(s, p) {
+  const steps = s.steps.map(({ room, brief, actions, fx }) => {
+    const r = p.rooms[room];
+    const inventory = Object.keys(actions)
+      .sort()
+      .map((key) => [key, actions[key], r?.items[key]]);
+    return [room, r?.floor, r?.name, brief, inventory, fx];
+  });
+  return JSON.stringify([
+    s.name,
+    s.intro,
+    !!s.silent,
+    s.mood || '',
+    steps,
+    publicLimits(p.rooms, p.analysis),
+  ]);
+}
+function customNarration(s, p) {
+  const saved = p.voiceOverrides?.[s.key];
+  if (!saved || saved.signature !== narrationSignature(s, p)) return null;
+  const { src, times, duration, lines } = saved.track || {};
+  if (
+    typeof src !== 'string' ||
+    !/^data:audio\/mpeg;base64,[a-zA-Z0-9+/]+={0,2}$/.test(src) ||
+    !Array.isArray(lines) ||
+    lines.length !== s.steps.length + 2 ||
+    !lines.every((v) => typeof v === 'string' && v.trim() && v.length <= 180) ||
+    !Number.isFinite(duration) ||
+    duration > 180 ||
+    !Array.isArray(times) ||
+    times.length !== lines.length ||
+    times[0] !== 0 ||
+    !times.every((t, i) => Number.isFinite(t) && t < duration && (!i || t > times[i - 1]))
+  )
+    return null;
+  return { src, times, duration, lines };
+}
+function expressBank(includeCustom) {
+  return PACK.express.map((original, i) => (includeCustom && PACK.localExpress[i]) || original);
+}
+// 新场景从实际动作起稿。只讲每一步的主要变化，具体参数仍可在设备明细中核对。
+function narrationLines(scene, rooms) {
+  const first = rooms[scene.steps[0].room].name;
+  const opening = {
+    阅读: '书翻到哪一页了？给自己留一点时间，接着往下读吧。',
+    晚归: '这么晚才回来，辛苦了。咱们轻一点，别惊动家人。',
+    回家: '到家了。先放下手里的东西，慢慢歇一会儿吧。',
+    起夜: '夜里醒来，最怕突然亮起的强光。看看这一路，您觉得合适吗？',
+    会客: '朋友快到了。进门的这一刻，您希望他们感受到什么？',
+    欢迎: '好朋友来做客，坐下来，就像在自己家一样自在。',
+    生日: '今天，想给寿星留一份什么样的惊喜呢？',
+    观影: '今晚想看哪部电影？找个舒服的位置，咱们要开场啦。',
+    用餐: '饭菜上桌，先把手里的事放一放。一起好好吃顿饭吧。',
+    节日: '今晚，难得大家聚在一起。给家里添一点节日的气氛吧。',
+    睡眠: '夜深了。今天的事，到这里就好，明天再说吧。',
+    起床: '早安。伸个懒腰，新的一天，就从这里开始吧。',
+    离家: '出门前，您总要回头看看吗？咱们一起检查一遍。',
+  };
+  const title = opening[scene.name] || '按您刚才的想法，咱们一起看看，家里会有什么变化。';
+  const bridge =
+    scene.steps.length === 1
+      ? '来，看看' + first + '的变化。'
+      : '接下来，咱们从' + first + '开始，走一遍吧。';
+  const describe = (step, i) => {
+    const { brief, room, fx, actions } = step;
+    const place = rooms[room].name;
+    const prefix =
+      i === 0 ? place + '里，' : room === scene.steps[i - 1].room ? '接着，' : '再看' + place + '，';
+    const keys = Object.keys(actions);
+    const k = keys[0];
+    const lights = {
+      desk: '台灯',
+      foot: '脚灯',
+      spot: '筒射灯',
+      tree: '景观灯',
+      line: '灯带',
+      pendant: '吊灯',
+      bedlamp: '床头灯',
+    };
+    if (keys.length === 1 && lights[k] && fx.b != null) {
+      const end =
+        scene.name === '阅读' && fx.b > 0 && i === scene.steps.length - 1 ? '翻开书，慢慢读吧。' : '';
+      return prefix + lights[k] + (fx.b ? '慢慢亮到百分之' + fx.b + '。' : '轻轻熄灭了。') + end;
+    }
+    if (keys.length === 1 && k === 'ac' && fx.t != null)
+      return prefix + '空调调到了' + fx.t + '度。这个温度，您觉得舒服吗？';
+    const spoken = brief
+      .replace(/(\d+(?:\.\d+)?)%/g, '百分之$1')
+      .replace(/(\d+(?:\.\d+)?)°C/g, '$1度')
+      .replace(/\s*·\s*(\d+)K/g, '，色温$1开尔文')
+      .replace(/\s*·\s*/g, '，')
+      .replaceAll(' ', '');
+    return prefix + spoken + '。';
+  };
+  return [title, bridge, ...scene.steps.map(describe)];
+}
+function voiceTrack(s, p, includeCustom = true) {
+  const custom = includeCustom && customNarration(s, p);
+  if (custom) return custom;
+  const matched = matchNarration(s, p.rooms, expressBank(includeCustom));
   if (matched) return matched;
   const ref = baseScenes[s.theme];
   if (
@@ -290,27 +389,24 @@ function voiceTrack(s, p) {
     }) &&
     s.steps.length === ref.steps.length
   )
-    return PACK.tracks[s.theme];
-  const lines = [
-    s.intro,
-    '现在，为您模拟这段生活场景。',
-    ...s.steps.map((x) => p.rooms[x.room].name + ' · ' + x.brief),
-  ];
-  const times = [0, 2.2, 3.3];
-  for (const t of lines.slice(2)) times.push(times.at(-1) + Math.max(3.5, Math.min(11, t.length * 0.18)));
+    return (includeCustom && PACK.localTracks[s.theme]) || PACK.tracks[s.theme];
+  const lines = narrationLines(s, p.rooms);
+  const times = [0];
+  for (const line of lines) times.push(times.at(-1) + Math.max(2.5, Math.min(12, line.length * 0.18)));
   return { duration: times.pop(), times, lines };
 }
-function customerPage(p, images, studio = false, allowVoice = studio) {
-  const data = editionData(p, studio),
-    tracks = data.scenes.map((s) => voiceTrack(s, p));
-  if (!allowVoice)
-    for (let i = 0; i < tracks.length; i++) {
-      const { lines, times, duration } = tracks[i];
-      tracks[i] = { lines, times, duration };
-    }
+// 未获外发许可时，从源头排除定制音频、讲稿和时标。只导出本场所需字段。
+function customerPage(p, images, studio = false, allowVoice = true, allowCustom = studio) {
+  const data = editionData(p, studio);
+  const tracks = data.scenes.map((s) => {
+    const { lines, times, duration, src } = voiceTrack(s, p, allowVoice && allowCustom);
+    return { lines, times, duration, src: allowVoice ? src : undefined };
+  });
   const hasImage = images.every((src) => /^data:image\/(?:png|webp|jpeg);base64,[a-zA-Z0-9+/]+=*$/.test(src));
   if (!hasImage) throw Error('效果图格式无效');
-  data.express = allowVoice ? PACK.express : [];
+  data.express = allowVoice
+    ? expressBank(allowCustom).map(({ lines, times, duration, src }) => ({ lines, times, duration, src }))
+    : [];
   const origin = p.demo ? '示范户型' : Object.keys(p.space.plans || {}).length ? '标定示意' : '模拟布局';
   const parts = {
     property:

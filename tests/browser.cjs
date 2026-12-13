@@ -44,8 +44,10 @@ async function check(browser) {
     await f.locator('#wish').fill(text);
     await f.locator('#prompt button').click();
   }
-  async function deliver() {
+  async function deliver(voice = true) {
     await click('deliver');
+    assert.equal(await el('allowVoice').isChecked(), true);
+    if (!voice) await el('allowVoice').uncheck();
     const [d] = await Promise.all([page.waitForEvent('download'), click('savePage')]);
     return fs.readFileSync(await d.path(), 'utf8');
   }
@@ -64,7 +66,11 @@ async function check(browser) {
   await shot('quote');
   let f = await open();
   assert.equal(await f.locator('.tile').count(), 8);
-  assert.equal(await f.locator('#voice').isDisabled(), true);
+  assert.equal(await f.locator('#voice').isDisabled(), false);
+  assert.equal(await f.evaluate(() => narrations.filter((x) => x.src).length), 8);
+  const demo = await deliver();
+  assert.equal((demo.match(/data:audio\/mpeg;base64,/g) || []).length, 11);
+  assert.ok(!demo.includes('/api/narrate'));
   await f.locator('#play').click();
   await f.locator('#skip').click();
   assert.equal(await f.locator('.pin.current').getAttribute('data-room'), 'entry');
@@ -82,8 +88,12 @@ async function check(browser) {
   for (const text of ['今天家里来客人了，欢迎一下', '今天我老婆过生日，客厅和餐厅暖一点']) {
     const before = Date.now();
     await wish(f, text);
-    await f.waitForFunction(() => S.step === 0);
+    await f.waitForFunction(
+      () => S.playing && S.step === -1 && narrator.currentTime > 0.05 && !narrator.muted,
+    );
     assert.ok(Date.now() - before < 2000);
+    await f.locator('#skip').click();
+    await f.waitForFunction(() => S.step === 0);
     const list = await f.evaluate(() => current().steps.map((x) => x.room));
     assert.deepEqual(list, text.includes('生日') ? ['living', 'dining'] : ['entry', 'living']);
     assert.equal(await f.evaluate(() => current().steps.some((x) => x.actions.lock)), false);
@@ -192,7 +202,7 @@ async function check(browser) {
   assert.equal(await f.evaluate(() => current().silent), true);
   await page.waitForTimeout(2100);
   await shot('custom');
-  const html = await deliver();
+  const html = await deliver(false);
   for (const marker of [
     'PRIVATE-',
     'EXAMPLE-CITY',
