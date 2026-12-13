@@ -158,6 +158,8 @@ function observe() {
       fail('过渡句重复绘制房间标签或时间轴');
     const active = document.querySelector('#timeline .stop[aria-current=true]');
     const room = document.querySelector('.pin.current');
+    const icons = [...document.querySelectorAll('#timeline .node svg')];
+    const bars = [...document.querySelectorAll('#timeline .waves')];
     state.cues.push({
       cue: S.cue,
       step: S.step,
@@ -172,6 +174,8 @@ function observe() {
       floor: S.floor,
       highlighted: document.querySelectorAll('.pin.current').length,
       status: document.querySelector('#status').textContent,
+      visibleIcons: icons.filter((node) => node.getClientRects().length).length,
+      visibleBars: bars.filter((node) => node.getClientRects().length).length,
     });
   }
   const changes = new MutationObserver(checkPanel);
@@ -259,6 +263,8 @@ function validate(i, result) {
     assert.ok(cue.visible && cue.subtitle === expected.lines[j], key + ' 字幕');
     assert.equal(cue.step, step, key);
     assert.equal(cue.activeStep, step, key);
+    assert.equal(cue.visibleIcons, rooms.length, key + ' 每步只显示一个图标');
+    assert.equal(cue.visibleBars, step < 0 ? 0 : 1, key + ' 当前联动提示');
     assert.equal(cue.stepText, target?.brief ?? null, key);
     assert.equal(cue.room, target?.room ?? null, key);
     assert.equal(cue.highlighted, step < 0 ? 0 : 1, key);

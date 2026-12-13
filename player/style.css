@@ -670,6 +670,12 @@ h2 {
 .stop.done:before {
   border-left: 1px solid #e6b67885;
 }
+.stop:not(.done) .node svg:last-child,
+.stop.done .node svg:first-child,
+.stop:not([aria-current='true']) .waves,
+.stop.done .waves {
+  display: none;
+}
 .node {
   width: 36px;
   height: 36px;

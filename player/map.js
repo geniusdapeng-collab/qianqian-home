@@ -54,6 +54,10 @@ for (const [id, d] of [
 function spaceLabels() {
   const chosen = model.querySelector('.pin.current .tag'),
     pop = model.querySelector('.ping');
+  if (!chosen && !pop) {
+    model.querySelectorAll('.pin.covered').forEach((el) => el.classList.remove('covered'));
+    return;
+  }
   const occupied = [chosen, pop].filter(Boolean).map((n) => n.getBoundingClientRect());
   const changes = [...model.querySelectorAll('.pin')].map((el) => {
     const r = el.firstElementChild.getBoundingClientRect();
@@ -68,7 +72,9 @@ new ResizeObserver(() => {
   fit();
   spaceLabels();
 }).observe(view);
+// 由浏览器在完成布局后统一测量新提示，不在每句旁白触发时强制重排。
 new ResizeObserver(spaceLabels).observe(model);
+const markerLayout = new ResizeObserver(spaceLabels);
 view.onpointerdown = (e) => {
   dragged = false;
   if (zoom.level > 1 && e.isPrimary && e.button === 0)
@@ -288,6 +294,7 @@ function animateStep(seed = false, snap = false) {
     node.classList.toggle('current', on);
     node.firstElementChild.innerHTML = (on ? icon(step.icon, 16) : '') + escapeHTML(room.name);
   });
+  markerLayout.disconnect();
   model.querySelector('.ping')?.remove();
   if (S.started && id && rooms[id].floor === S.floor) {
     const r = rooms[id],
@@ -320,8 +327,8 @@ function animateStep(seed = false, snap = false) {
         )
         .join('') + (fx.music ? waves : '');
     $('markers').append(pop);
-  }
-  spaceLabels();
+    markerLayout.observe(pop);
+  } else spaceLabels();
 }
 function pauseEffects() {
   if (!S.started) return;
@@ -354,6 +361,7 @@ function syncTags() {
 $('tags').onclick = () => {
   S.tags = !S.tags;
   syncTags();
+  if (S.tags) spaceLabels();
 };
 $('floors').onclick = (e) => {
   const n = Number(e.target.closest('button')?.dataset.floor);

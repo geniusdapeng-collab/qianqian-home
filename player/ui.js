@@ -1,6 +1,7 @@
 const fmt = (n) => String(n).padStart(2, '0');
 let last = 0,
   frame = 0,
+  scrollFrame = 0,
   toastId;
 const sheet = $('drawer');
 function say(text) {
@@ -10,6 +11,7 @@ function say(text) {
 }
 function control(id, key, tip, size = 21) {
   const b = $(id);
+  if (b.title === tip && b.firstElementChild) return;
   b.innerHTML = icon(key, size);
   b.title = tip;
   b.setAttribute('aria-label', tip);
@@ -28,17 +30,28 @@ function drawCopy() {
     count(list) +
     '</b> 项</span>' +
     icon('next', 16);
+  $('index').innerHTML = '<b>00</b> / ' + fmt(scene.steps.length);
+  const floors = new Set(scene.steps.map((s) => rooms[s.room].floor));
   $('timeline').innerHTML = scene.steps
-    .map(
-      (s, i) =>
+    .map((s, i) => {
+      const r = rooms[s.room];
+      return (
         '<button class="stop" data-index="' +
         i +
         '" title="跳至第 ' +
         (i + 1) +
-        ' 步"><span class="node"></span><span class="stepcopy"><strong></strong><small>' +
+        ' 步"><span class="node">' +
+        icon(s.icon, 18) +
+        icon('check', 18) +
+        '</span><span class="stepcopy"><strong>' +
+        escapeHTML(r.name) +
+        (floors.size > 1 ? ' · ' + r.floor + 'F' : '') +
+        waves +
+        '</strong><small>' +
         escapeHTML(s.brief) +
-        '</small></span></button>',
-    )
+        '</small></span></button>'
+      );
+    })
     .join('');
   renderCards();
   $('detailname').textContent = scene.name + '模式 · 联动明细';
@@ -109,29 +122,25 @@ function drawPanel() {
   const early = S.step < 0;
   $('skip').hidden = !(early && S.started);
   $('index').hidden = !$('skip').hidden;
-  $('index').innerHTML = '<b>' + fmt(S.step + 1) + '</b> / ' + fmt(current().steps.length);
+  $('index').firstElementChild.textContent = fmt(S.step + 1);
   const list = $('timeline');
   const stops = list.querySelectorAll('.stop');
   stops.forEach((b, i) => {
     const done = i < S.step || end,
       active = i === S.step;
     if (b.getAttribute('aria-current') === String(active) && b.classList.contains('done') === done) return;
-    const s = current().steps[i],
-      r = rooms[s.room];
     b.setAttribute('aria-current', active);
     b.classList.toggle('done', done);
-    b.querySelector('.node').innerHTML = icon(done ? 'check' : s.icon, 18);
-    b.querySelector('strong').innerHTML =
-      escapeHTML(r.name) +
-      (current().steps.some((x) => rooms[x.room].floor !== r.floor) ? ' · ' + r.floor + 'F' : '') +
-      (active && !end ? waves : '');
     $('breakdown').children[i].classList.toggle('active', active);
   });
   const active = stops[S.step];
-  if (active) {
-    const d = active.offsetTop - list.offsetTop;
-    if (d < list.scrollTop || d + active.offsetHeight > list.scrollTop + list.clientHeight) list.scrollTop = d;
-  }
+  cancelAnimationFrame(scrollFrame);
+  if (active)
+    scrollFrame = requestAnimationFrame(() => {
+      const d = active.offsetTop - list.offsetTop;
+      if (d < list.scrollTop || d + active.offsetHeight > list.scrollTop + list.clientHeight)
+        list.scrollTop = d;
+    });
   progress();
   try {
     syncMusic();
